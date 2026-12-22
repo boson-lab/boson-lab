@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Boson Lab</title>
+<meta name="description" content="Boson Lab. AI safety research.">
+<meta name="theme-color" content="#e6ebee">
+<link rel="canonical" href="https://bosonlab.si/">
+<meta property="og:title" content="Boson Lab">
+<meta property="og:description" content="AI safety research.">
+<meta property="og:url" content="https://bosonlab.si/">
+<meta property="og:type" content="website">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M2 26c9 0 10-2 11.5-10S15 4 16 4s1 4 2.5 12S21 26 30 26z' fill='%23d63d1c'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,300..400&display=swap">
+<style>
+  :root {
+    --mist: #e6ebee;
+    --ink: #15233b;
+    --edge: clamp(1.5rem, 5vw, 5rem);
+  }
+
+  * { box-sizing: border-box; margin: 0; }
+
+  html { height: 100%; overflow: hidden; background: var(--mist); -webkit-text-size-adjust: 100%; }
+
+  body {
+    position: fixed;   /* one screen, never scrolls */
+    inset: 0;
+    overflow: hidden;
+    overscroll-behavior: none;
+    touch-action: none;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    padding: var(--edge);
+    padding-bottom: max(var(--edge), env(safe-area-inset-bottom));
+    color: var(--ink);
+    font-family: Newsreader, "Iowan Old Style", Georgia, serif;
+    line-height: 1.5;
+  }
+
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; }
+
+  main { position: relative; max-width: 27rem; }
+
+  h1 {
+    font-size: clamp(2.75rem, min(8vw, 17vh), 7rem);
+    font-weight: 300;
+    line-height: 0.95;
+    letter-spacing: -0.035em;
+    white-space: nowrap;
+    margin-bottom: 0.2em;
+  }
+
+  p { font-size: clamp(1.25rem, 1.8vw, 1.625rem); font-weight: 300; line-height: 1.3; text-wrap: balance; }
+
+  /* The text settles in once, while the gas starts to cool. */
+  @media (prefers-reduced-motion: no-preference) {
+    main { animation: settle 1.6s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+    @keyframes settle { from { opacity: 0; transform: translateY(14px); } }
+  }
+</style>
+</head>
+<body>
+<canvas id="gas" aria-hidden="true"></canvas>
+
+<main>
+  <h1>Boson Lab</h1>
+  <p>Safety</p>
+</main>
+
+<script>
+/*
+ * Momentum distribution of a trapped Bose gas, drawn as a field of dots.
+ * Below the critical temperature the condensed fraction is 1 - (T/Tc)^3,
+ * so the broad thermal hill gives way to one narrow peak as it cools.
+ */
+(() => {
+  const canvas = document.getElementById('gas');
+  const ctx = canvas.getContext('2d');
+  const still = matchMedia('(prefers-reduced-motion: reduce)');
+
+  const HOT = 1.3, COLD = 0.25;
+  const COOL = 11, HOLD = 6, WARM = 7;   // seconds
+  const GRID = 118, SHADES = 32;
+  const TILT = 0.42, CAMERA = 3.2;
+
+  // Dot colour by height: slate at the base, through ink, to vermilion.
+  const stops = [[168, 182, 194], [58, 82, 122], [214, 61, 28]];
+  const shades = Array.from({ length: SHADES }, (_, i) => {
+    const t = Math.pow(i / (SHADES - 1), 0.6) * 2;
+    const a = stops[Math.min(1, Math.floor(t))], b = stops[Math.min(1, Math.floor(t)) + 1];
+    const f = t - Math.min(1, Math.floor(t));
+    return `rgb(${a.map((v, k) => Math.round(v + (b[k] - v) * f)).join(',')})`;
+  });
+
+  const dots = [];
+  for (let i = 0; i < GRID; i++) {
+    for (let j = 0; j < GRID; j++) {
+      const u = (i / (GRID - 1)) * 2 - 1, v = (j / (GRID - 1)) * 2 - 1;
+      const pull = Math.pow(u * u + v * v, 0.25);   // pack dots toward the peak
+      const x = u * pull, y = v * pull;
+      const r2 = x * x + y * y;
+      if (r2 < 1) dots.push({ x, y, r2, fade: 1 - r2 * r2, phase: Math.random() * 6.283 });
+    }
+  }
+
+  let w, h, cx, cy, scale, lift, size;
+  let lean = 0, leanTo = 0;
+
+  function resize() {
+    const dpr = Math.min(devicePixelRatio || 1, 2);
+    w = innerWidth; h = innerHeight;
+    canvas.width = w * dpr; canvas.height = h * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const wide = w > 820;
+    cx = w * (wide ? 0.68 : 0.5);
+    cy = h * (wide ? 0.7 : 0.46);
+    scale = wide ? Math.min(w * 0.4, h * 0.8) : Math.min(w * 0.72, h * 0.42);
+    lift = h * (wide ? 0.56 : 0.34);
+    size = wide ? 1 : 0.65;
+  }
+
+  const ease = t => t * t * (3 - 2 * t);
+
+  function temperature(s) {
+    s %= COOL + HOLD + WARM;
+    if (s < COOL) return HOT + (COLD - HOT) * ease(s / COOL);
+    if (s < COOL + HOLD) return COLD;
+    return COLD + (HOT - COLD) * ease((s - COOL - HOLD) / WARM);
+  }
+
+  function draw(s, T) {
+    const condensed = Math.max(0, 1 - T * T * T);
+    const thermal = 0.3 * (1 - condensed);
+    const spread = 1 / (2 * 0.11 * T);
+    const yaw = 0.5 + s * 0.035 + lean;
+    const c = Math.cos(yaw), n = Math.sin(yaw);
+    const jitter = 0.012 * T;
+    const buckets = Array.from({ length: SHADES }, () => []);
+
+    for (const d of dots) {
+      // The condensate is narrower along one axis, as in a real trap.
+      const peak = condensed * Math.exp(-(d.x * d.x * 95 + d.y * d.y * 48));
+      const hill = thermal * Math.exp(-d.r2 * spread);
+      const height = peak + hill + jitter * d.fade * Math.sin(s * 2.4 + d.phase);
+      const depth = d.x * n + d.y * c;
+      const p = CAMERA / (CAMERA - depth);
+      const shade = Math.max(0, Math.min(SHADES - 1, Math.round(height * (SHADES - 1))));
+      buckets[shade].push(
+        cx + (d.x * c - d.y * n) * scale * p,
+        cy + depth * TILT * scale * p - height * lift * p,
+        (0.35 + 1.05 * d.fade + height * 0.5) * p * size
+      );
+    }
+
+    ctx.clearRect(0, 0, w, h);
+    buckets.forEach((b, i) => {
+      ctx.fillStyle = shades[i];
+      ctx.beginPath();
+      for (let k = 0; k < b.length; k += 3) {
+        ctx.moveTo(b[k] + b[k + 2], b[k + 1]);
+        ctx.arc(b[k], b[k + 1], b[k + 2], 0, 6.284);
+      }
+      ctx.fill();
+    });
+  }
+
+  let clock = 0, last = 0, frame = 0;
+
+  function tick(now) {
+    clock += Math.min(0.05, (now - last) / 1000);   // no jump after a hidden tab
+    last = now;
+    lean += (leanTo - lean) * 0.04;
+    draw(clock, temperature(clock));
+    frame = requestAnimationFrame(tick);
+  }
+
+  function start() {
+    cancelAnimationFrame(frame);
+    if (still.matches) return draw(0, COLD);
+    last = performance.now();
+    frame = requestAnimationFrame(tick);
+  }
+
+  addEventListener('resize', () => { resize(); if (still.matches) draw(0, COLD); });
+  addEventListener('pointermove', e => { leanTo = (e.clientX / w - 0.5) * 0.5; });
+  still.addEventListener('change', start);
+
+  resize();
+  start();
+})();
+</script>
+</body>
+</html>
